@@ -14,7 +14,7 @@ jobs:
   build-android:
     name: Exportar SILÊNCIO ABAIXO (APK)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
 
     steps:
       - name: Baixar repositório
@@ -26,23 +26,39 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Instalar componentes Android exigidos pelo Godot 4.8
+      - name: Instalar Android command-line tools isolados
         shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install \
+          set -euxo pipefail
+          SDK_ROOT="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          curl -fL --retry 3 \
+            "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip" \
+            -o "$RUNNER_TEMP/commandlinetools.zip"
+          mkdir -p "$RUNNER_TEMP/cmdline-tools-unpack"
+          unzip -q "$RUNNER_TEMP/commandlinetools.zip" -d "$RUNNER_TEMP/cmdline-tools-unpack"
+          mv "$RUNNER_TEMP/cmdline-tools-unpack/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Aceitar licenças e instalar SDK Android
+        shell: bash
+        run: |
+          set -euxo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-36" \
-            "build-tools;36.1.0" \
+            "build-tools;36.0.0" \
             "ndk;29.0.14206865" \
             "cmake;3.22.1"
 
       - name: Baixar Godot 4.8 e templates oficiais
         shell: bash
         run: |
+          set -euxo pipefail
           mkdir -p "$RUNNER_TEMP/godot" "$RUNNER_TEMP/godot-templates"
           curl -fL --retry 3 \
             "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip" \
@@ -59,14 +75,12 @@ jobs:
       - name: Instalar templates de exportação Android
         shell: bash
         run: |
+          set -euxo pipefail
           TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.8.stable"
           mkdir -p "$TEMPLATE_DIR"
           SOURCE="$RUNNER_TEMP/godot-templates/unpacked/templates"
-          if [ -d "$SOURCE" ]; then
-            cp -R "$SOURCE/." "$TEMPLATE_DIR/"
-          else
-            find "$RUNNER_TEMP/godot-templates/unpacked" -type f -maxdepth 2 -exec cp {} "$TEMPLATE_DIR/" \;
-          fi
+          test -d "$SOURCE"
+          cp -R "$SOURCE/." "$TEMPLATE_DIR/"
           printf '4.8.stable\n' > "$TEMPLATE_DIR/version.txt"
           test -f "$TEMPLATE_DIR/android_debug.apk"
           test -f "$TEMPLATE_DIR/android_release.apk"
@@ -74,6 +88,7 @@ jobs:
       - name: Configurar caminhos do Android no Godot
         shell: bash
         run: |
+          set -euxo pipefail
           mkdir -p "$HOME/.config/godot" "$HOME/.android"
           cat > "$HOME/.config/godot/editor_settings-4.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
@@ -95,12 +110,14 @@ jobs:
       - name: Importar recursos e validar projeto
         shell: bash
         run: |
+          set -euxo pipefail
           mkdir -p build
           godot --headless --editor --path . --import --quit
 
       - name: Exportar APK de depuração
         shell: bash
         run: |
+          set -euxo pipefail
           mkdir -p build
           export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/debug.keystore"
           export GODOT_ANDROID_KEYSTORE_DEBUG_USER="androiddebugkey"
